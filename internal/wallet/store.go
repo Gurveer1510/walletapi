@@ -127,6 +127,13 @@ func (s *Store) Deposit(ctx context.Context, accountID string, amount int64, ide
 		Amount    int64  `json:"amount"`
 	}{AccountID: accountID, Amount: amount}
 	var account Account
+	replayed, err := replayOperation(ctx, tx, "deposit", idempotencyKey, request, &account)
+	if err != nil {
+		return Account{}, err
+	}
+	if replayed {
+		return account, nil
+	}
 
 	account.ID = request.AccountID
 	err = tx.QueryRowContext(ctx, `
@@ -142,6 +149,9 @@ func (s *Store) Deposit(ctx context.Context, accountID string, amount int64, ide
 	}
 	if err != nil {
 		return Account{}, fmt.Errorf("deposit into account: %w", err)
+	}
+	if err := recordOperation(ctx, tx, "deposit", idempotencyKey, request, account); err != nil {
+		return Account{}, err
 	}
 	if err := tx.Commit(); err != nil {
 		return Account{}, fmt.Errorf("commit deposit: %w", err)
@@ -167,9 +177,13 @@ func (s *Store) Transfer(ctx context.Context, fromAccountID, toAccountID string,
 	defer tx.Rollback()
 
 	request := Transfer{FromAccountID: fromAccountID, ToAccountID: toAccountID, Amount: amount}
-
+	var transfer Transfer
+	replayed, err := replayOperation(ctx, tx, "transfer", idempotencyKey, request, &transfer)
 	if err != nil {
 		return Transfer{}, err
+	}
+	if replayed {
+		return transfer, nil
 	}
 
 	for _, accountID := range []string{fromAccountID, toAccountID} {
@@ -208,7 +222,9 @@ func (s *Store) Transfer(ctx context.Context, fromAccountID, toAccountID string,
 	if affected == 0 {
 		return Transfer{}, ErrBalanceOverflow
 	}
-	
+	if err := recordOperation(ctx, tx, "transfer", idempotencyKey, request, request); err != nil {
+		return Transfer{}, err
+	}
 	// A failed credit or commit must never leave just the debit applied.
 	if err := tx.Commit(); err != nil {
 		return Transfer{}, fmt.Errorf("commit transfer: %w", err)
