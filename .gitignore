@@ -9,10 +9,6 @@
 *-shm
 
 # Binaries and test output
-/server
-/bin/
-*.exe
-*.test
 coverage.out
 
 # Local configuration and editor files
