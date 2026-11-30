@@ -6,8 +6,8 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
-	
-	wallet "github.com/Gurveer1510/walletapi/internal/wallet/store"
+
+	wallet "github.com/Gurveer1510/walletapi/internal/wallet"
 )
 
 const maxBodyBytes = 4096

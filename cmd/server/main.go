@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/Gurveer1510/walletapi/internal/api"
-	wallet "github.com/Gurveer1510/walletapi/internal/wallet/store"
+	wallet "github.com/Gurveer1510/walletapi/internal/wallet"
 )
 
 func main() {

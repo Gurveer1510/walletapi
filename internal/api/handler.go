@@ -5,7 +5,7 @@ import (
 	"net/http"
 	"strings"
 
-	wallet "github.com/Gurveer1510/walletapi/internal/wallet/store"
+	wallet "github.com/Gurveer1510/walletapi/internal/wallet"
 )
 
 type handler struct {

@@ -1,0 +1,666 @@
+{
+  "info": {
+    "_postman_id": "677a73fe-09ad-428b-96e8-1f954d0b7949",
+    "name": "Wallet API — Core flow and idempotency",
+    "description": "Start the Go server, then run this entire collection in its saved order. baseUrl defaults to http://localhost:8080. Setup creates two fresh accounts and new idempotency keys on each run. Later requests save and reuse those account IDs and keys automatically. Amounts are paise. Expected 400, 404 and 409 responses have passing assertions. Every run leaves its test accounts in the database; there is no delete endpoint.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:8080",
+      "type": "string"
+    },
+    {
+      "key": "sourceAccountId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "destinationAccountId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "depositKey",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "transferKey",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "originalDepositResponse",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "originalTransferResponse",
+      "value": "",
+      "type": "string"
+    }
+  ],
+  "event": [
+    {
+      "listen": "test",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "pm.test('Response is JSON', function () {",
+          "  pm.response.to.be.json;",
+          "  pm.expect(pm.response.json()).to.be.an('object');",
+          "});"
+        ]
+      }
+    }
+  ],
+  "item": [
+    {
+      "name": "01 — Create accounts",
+      "item": [
+        {
+          "name": "Create source account",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{baseUrl}}/accounts",
+            "description": "Start here. This request resets the saved IDs and generates new keys for the run."
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const runId = pm.variables.replaceIn('{{$guid}}');",
+                  "pm.collectionVariables.set('depositKey', 'deposit-' + runId);",
+                  "pm.collectionVariables.set('transferKey', 'transfer-' + runId);",
+                  "for (const name of ['sourceAccountId', 'destinationAccountId', 'originalDepositResponse', 'originalTransferResponse']) {",
+                  "  pm.collectionVariables.unset(name);",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 201', function () {",
+                  "  pm.response.to.have.status(201);",
+                  "});",
+                  "",
+                  "pm.test('Source starts at zero', function () {",
+                  "  const account = pm.response.json();",
+                  "  pm.expect(account.id).to.be.a('string').and.not.empty;",
+                  "  pm.expect(account.balance).to.equal(0);",
+                  "  pm.collectionVariables.set('sourceAccountId', account.id);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Create destination account",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{baseUrl}}/accounts"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 201', function () {",
+                  "  pm.response.to.have.status(201);",
+                  "});",
+                  "",
+                  "pm.test('Destination is a different account with zero balance', function () {",
+                  "  const account = pm.response.json();",
+                  "  pm.expect(account.id).to.be.a('string').and.not.empty;",
+                  "  pm.expect(account.id).not.to.equal(pm.collectionVariables.get('sourceAccountId'));",
+                  "  pm.expect(account.balance).to.equal(0);",
+                  "  pm.collectionVariables.set('destinationAccountId', account.id);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "02 — Deposit and retry",
+      "item": [
+        {
+          "name": "Deposit 10000 paise",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{depositKey}}"
+              }
+            ],
+            "url": "{{baseUrl}}/accounts/{{sourceAccountId}}/deposit",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"amount\": 10000\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "",
+                  "pm.test('Deposit returns the updated source account', function () {",
+                  "  const account = pm.response.json();",
+                  "  pm.expect(account.id).to.equal(pm.collectionVariables.get('sourceAccountId'));",
+                  "  pm.expect(account.balance).to.equal(10000);",
+                  "  pm.collectionVariables.set('originalDepositResponse', pm.response.text());",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Replay deposit without adding money again",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{depositKey}}"
+              }
+            ],
+            "url": "{{baseUrl}}/accounts/{{sourceAccountId}}/deposit",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n    \"amount\": 10000\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "",
+                  "pm.test('Replay returns the original deposit response', function () {",
+                  "  pm.expect(pm.response.text()).to.equal(pm.collectionVariables.get('originalDepositResponse'));",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Refuse deposit key with a different amount",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{depositKey}}"
+              }
+            ],
+            "url": "{{baseUrl}}/accounts/{{sourceAccountId}}/deposit",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"amount\": 10001\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 409', function () {",
+                  "  pm.response.to.have.status(409);",
+                  "});",
+                  "",
+                  "pm.test('Error explains the refusal', function () {",
+                  "  pm.expect(pm.response.json().error).to.equal(\"idempotency key was already used for a different request\");",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "03 — Transfer and retry",
+      "item": [
+        {
+          "name": "Transfer 2500 paise",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{transferKey}}"
+              }
+            ],
+            "url": "{{baseUrl}}/transfers",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"from_account_id\": \"{{sourceAccountId}}\",\n  \"to_account_id\": \"{{destinationAccountId}}\",\n  \"amount\": 2500\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "",
+                  "pm.test('Transfer returns both account IDs and amount', function () {",
+                  "  const transfer = pm.response.json();",
+                  "  pm.expect(transfer.from_account_id).to.equal(pm.collectionVariables.get('sourceAccountId'));",
+                  "  pm.expect(transfer.to_account_id).to.equal(pm.collectionVariables.get('destinationAccountId'));",
+                  "  pm.expect(transfer.amount).to.equal(2500);",
+                  "  pm.collectionVariables.set('originalTransferResponse', pm.response.text());",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Replay transfer with reordered JSON fields",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{transferKey}}"
+              }
+            ],
+            "url": "{{baseUrl}}/transfers",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"amount\": 2500,\n  \"to_account_id\": \"{{destinationAccountId}}\",\n  \"from_account_id\": \"{{sourceAccountId}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "",
+                  "pm.test('Replay returns the original transfer response', function () {",
+                  "  pm.expect(pm.response.text()).to.equal(pm.collectionVariables.get('originalTransferResponse'));",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Refuse transfer key with a different amount",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{transferKey}}"
+              }
+            ],
+            "url": "{{baseUrl}}/transfers",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"from_account_id\": \"{{sourceAccountId}}\",\n  \"to_account_id\": \"{{destinationAccountId}}\",\n  \"amount\": 2501\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 409', function () {",
+                  "  pm.response.to.have.status(409);",
+                  "});",
+                  "",
+                  "pm.test('Error explains the refusal', function () {",
+                  "  pm.expect(pm.response.json().error).to.equal(\"idempotency key was already used for a different request\");",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Replay deposit after transfer changed the balance",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{depositKey}}"
+              }
+            ],
+            "url": "{{baseUrl}}/accounts/{{sourceAccountId}}/deposit",
+            "description": "The response still contains the original 10000 balance. The actual source balance remains 7500.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"amount\": 10000\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "",
+                  "pm.test('Deposit replay preserves the original result', function () {",
+                  "  pm.expect(pm.response.text()).to.equal(pm.collectionVariables.get('originalDepositResponse'));",
+                  "  pm.expect(pm.response.json().balance).to.equal(10000);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "04 — Refused requests",
+      "item": [
+        {
+          "name": "Refuse insufficient funds",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/transfers",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"from_account_id\": \"{{sourceAccountId}}\",\n  \"to_account_id\": \"{{destinationAccountId}}\",\n  \"amount\": 8000\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 409', function () {",
+                  "  pm.response.to.have.status(409);",
+                  "});",
+                  "",
+                  "pm.test('Error explains the refusal', function () {",
+                  "  pm.expect(pm.response.json().error).to.equal(\"insufficient funds\");",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Refuse transfer to the same account",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/transfers",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"from_account_id\": \"{{sourceAccountId}}\",\n  \"to_account_id\": \"{{sourceAccountId}}\",\n  \"amount\": 2500\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 400', function () {",
+                  "  pm.response.to.have.status(400);",
+                  "});",
+                  "",
+                  "pm.test('Error explains the refusal', function () {",
+                  "  pm.expect(pm.response.json().error).to.equal(\"source and destination accounts must differ\");",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Refuse negative deposit",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/accounts/{{sourceAccountId}}/deposit",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"amount\": -1\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 400', function () {",
+                  "  pm.response.to.have.status(400);",
+                  "});",
+                  "",
+                  "pm.test('Error explains the refusal', function () {",
+                  "  pm.expect(pm.response.json().error).to.equal(\"amount must be a positive int64 in paise\");",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Return 404 for a missing account",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/accounts/missing/balance"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 404', function () {",
+                  "  pm.response.to.have.status(404);",
+                  "});",
+                  "",
+                  "pm.test('Error explains the refusal', function () {",
+                  "  pm.expect(pm.response.json().error).to.equal(\"account not found\");",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "05 — Verify final balances",
+      "item": [
+        {
+          "name": "Source still has 7500 paise",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/accounts/{{sourceAccountId}}/balance",
+            "description": "Expect 7500 paise. Run the collection in order to set up the accounts."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "",
+                  "pm.test('Account has 7500 paise', function () {",
+                  "  const account = pm.response.json();",
+                  "  pm.expect(account.account_id).to.equal(pm.collectionVariables.get('sourceAccountId'));",
+                  "  pm.expect(account.balance).to.equal(7500);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Destination still has 2500 paise",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/accounts/{{destinationAccountId}}/balance",
+            "description": "Expect 2500 paise. Run the collection in order to set up the accounts."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "",
+                  "pm.test('Account has 2500 paise', function () {",
+                  "  const account = pm.response.json();",
+                  "  pm.expect(account.account_id).to.equal(pm.collectionVariables.get('destinationAccountId'));",
+                  "  pm.expect(account.balance).to.equal(2500);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
